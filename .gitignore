@@ -1,0 +1,15 @@
+# 原始题源（版权内容；题目已全部结构化进 app/data.js，仓库不需要原件）
+sources/
+
+# 签名证书 —— 泄露后任何人都能签出冒充本应用的更新包，严禁入库
+android/keystore.jks
+
+# 构建中间产物
+*.idsig
+
+# 本地工作记录
+.workbuddy/
+
+# 系统文件
+Thumbs.db
+.DS_Store
