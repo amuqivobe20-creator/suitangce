@@ -12,6 +12,25 @@ const DAY = 86400000;
 /* 答错时随机台词 + 音效 */
 const TAUNTS = ['杂口杂口', '臭废物', '拉完了'];
 const PRAISE = '可以也就一般般吧';
+/* 全对 / 全错结局大字 */
+const WIN_WORDS = ['牛', '神', 'King'];
+const LOSE_WORDS = ['回家吧孩子....', '太废物了'];
+let finaleWord = '';
+let finaleKind = 'win';
+let finaleReady = false;
+let finaleTimer = null;
+/* 四类表情包：普通答对/答错、连对/连错。每类随机抽一张 */
+const MEMES = {
+  right: Array.from({ length: 8 }, (_, i) => `assets/memes/right/right${i + 1}.png`),
+  wrong: Array.from({ length: 5 }, (_, i) => `assets/memes/wrong/wrong${i + 1}.png`),
+  hot: Array.from({ length: 2 }, (_, i) => `assets/memes/hot/hot${i + 1}.png`),
+  cold: Array.from({ length: 3 }, (_, i) => `assets/memes/cold/cold${i + 1}.png`)
+};
+function pickMeme(ok, streak) {
+  const key = ok ? (streak >= 2 ? 'hot' : 'right') : (streak <= -2 ? 'cold' : 'wrong');
+  const arr = MEMES[key];
+  return arr[Math.floor(Math.random() * arr.length)];
+}
 /* 答错人物：默认用 PNG 静图；若把真正的 GIF 放到 assets/laugh.gif，会自动换用动图 */
 let LAUGH_SRC = 'assets/laugh.png';
 (function probeGif() {
@@ -148,7 +167,7 @@ function sample(list, size) {
 }
 
 /* ---------------- 会话 ---------------- */
-let S = { on: false, ids: [], idx: 0, picked: null, answered: false, ok: 0, wrongIds: [], gained: 0, cfg: null };
+let S = { on: false, ids: [], idx: 0, picked: null, answered: false, ok: 0, wrongIds: [], gained: 0, cfg: null, streak: 0 };
 let setup = { scope: 'all', unit: 0, size: 10 };
 let view = 'home';
 let bankTab = 'learning';
@@ -157,7 +176,7 @@ let curQid = null;
 function startQuiz(cfg, presetIds) {
   const ids = presetIds || sample(candidates(cfg.scope, cfg.unit), cfg.size);
   if (!ids.length) { toast('该范围暂时没有题目'); return; }
-  S = { on: true, ids, idx: 0, picked: null, answered: false, ok: 0, wrongIds: [], gained: 0, cfg };
+  S = { on: true, ids, idx: 0, picked: null, answered: false, ok: 0, wrongIds: [], gained: 0, cfg, streak: 0 };
   view = 'quiz';
   render();
 }
@@ -170,11 +189,14 @@ function submitAnswer() {
   S.lastOk = ok;
   if (ok) {
     S.ok++;
+    S.streak = S.streak > 0 ? S.streak + 1 : 1;
   } else {
+    S.streak = S.streak < 0 ? S.streak - 1 : -1;
     S.wrongIds.push(q.id);
     S.taunt = TAUNTS[Math.floor(Math.random() * TAUNTS.length)];
     playLaugh();
   }
+  S.meme = pickMeme(ok, S.streak);
   const gained = applyResult(q.id, ok, 'test');
   if (gained) S.gained++;
   render();
@@ -189,7 +211,23 @@ function checkAnswer(q) {
 }
 function nextQ() {
   stopLaugh();
-  if (S.idx + 1 >= S.ids.length) { S.on = false; view = 'result'; render(); return; }
+  if (S.idx + 1 >= S.ids.length) {
+    S.on = false;
+    const total = S.ids.length;
+    if (S.ok === total) {
+      finaleKind = 'win';
+      finaleWord = WIN_WORDS[Math.floor(Math.random() * WIN_WORDS.length)];
+      view = 'finale'; finaleReady = false; render();
+      return;
+    }
+    if (S.ok === 0) {
+      finaleKind = 'lose';
+      finaleWord = LOSE_WORDS[Math.floor(Math.random() * LOSE_WORDS.length)];
+      view = 'finale'; finaleReady = false; render();
+      return;
+    }
+    view = 'result'; render(); return;
+  }
   S.idx++; S.picked = null; S.answered = false;
   render();
 }
@@ -228,10 +266,22 @@ const nav = document.getElementById('tabs');
 
 function render() {
   window.scrollTo(0, 0);
+  const mood = document.getElementById('mood');
+  if (view === 'finale') mood.className = 'mood hidden';
+  else if (view === 'quiz' && S.streak >= 2) mood.className = 'mood on streak-' + Math.min(S.streak, 6);
+  else if (view === 'quiz' && S.streak <= -2) mood.className = 'mood on bad streak-' + Math.min(-S.streak, 6);
+  else mood.className = 'mood';
+
   if (view === 'quiz') {
     nav.style.display = 'none';
     app.innerHTML = viewQuiz();
     bindQuiz();
+    return;
+  }
+  if (view === 'finale') {
+    nav.style.display = 'none';
+    app.innerHTML = viewFinale();
+    bindFinale();
     return;
   }
   nav.style.display = '';
@@ -352,7 +402,7 @@ function viewQuiz() {
     const ok = S.lastOk;
     fb = `<div class="fb ${ok ? 'ok' : 'no'}">
       <div class="say ${ok ? 'ok' : 'no'}">
-        <img class="say-img" src="${ok ? 'assets/proud.png' : LAUGH_SRC}" alt="" draggable="false">
+        <img class="say-img" src="${S.meme || (ok ? 'assets/proud.png' : LAUGH_SRC)}" alt="" draggable="false">
         <div class="say-bubble">${ok ? PRAISE : esc(S.taunt || TAUNTS[0])}</div>
       </div>
       <div class="ans-key">正确答案：<b>${esc(ansText(q))}</b>${q.type === 'blank' && q.accept && q.accept.length > 1 ? `　（也接受 ${esc(q.accept.filter(a => a !== q.answer).join(' / '))}）` : ''}</div>
@@ -448,6 +498,30 @@ function bindResult() {
   if (rw) rw.onclick = () => startQuiz(S.cfg || setup, S.wrongIds.slice());
   document.getElementById('again').onclick = () => startQuiz(S.cfg || setup);
   document.getElementById('home').onclick = () => { view = 'home'; render(); };
+}
+
+/* ---------------- 全对 / 全错结局 ---------------- */
+function viewFinale() {
+  const win = finaleKind === 'win';
+  return `
+  <div class="finale ${win ? 'win' : 'lose'}" id="finale">
+    <div class="finale-word" id="finale-word">${esc(finaleWord)}</div>
+    <div class="finale-tip">点击任意位置继续</div>
+  </div>`;
+}
+function bindFinale() {
+  finaleReady = false;
+  const el = document.getElementById('finale');
+  // 2 秒内平滑过渡到全色，随后淡入大字
+  finaleTimer = setTimeout(() => {
+    finaleReady = true;
+    document.getElementById('finale-word').classList.add('show');
+  }, 2000);
+  el.onclick = () => {
+    if (!finaleReady) return;
+    clearTimeout(finaleTimer);
+    view = 'result'; render();
+  };
 }
 
 /* ---------------- 题库 ---------------- */
